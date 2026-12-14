@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { plural } from '../../utils/plural';
+import { kindOf } from '../../utils/workKind';
+import { toWork } from '../voting/toWork';
 import type { ContestType } from '../../contests';
+import type { Row } from '../voting/toWork';
 import a from './admin.module.scss';
 
 interface Stats {
@@ -15,6 +18,7 @@ interface Stats {
 }
 
 interface Top {
+  row: Row;
   title: string;
   score: number;
   likes: number;
@@ -22,10 +26,22 @@ interface Top {
   placeByLikes: number;
 }
 
+interface ResultRow {
+  place: number;
+  likes: number;
+  score: number;
+  work: Row;
+}
+
+interface Props {
+  contest: ContestType;
+  onOpenWork: (row: Row) => void;
+}
+
 const TOP = 10;
 
 /** Статистика голосования конкурса: насколько активно лайкают и как вес меняет места. */
-const VotingStats = ({ contest }: { contest: ContestType }) => {
+const VotingStats = ({ contest, onOpenWork }: Props) => {
   const [data, setData] = useState<{ contest: ContestType; stats: Stats | null; top: Top[] } | null>(
     null,
   );
@@ -33,27 +49,24 @@ const VotingStats = ({ contest }: { contest: ContestType }) => {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      supabase.rpc('voting_stats', { p_contest: contest }),
-      supabase.rpc('get_results', { p_contest: contest }),
+      supabase.rpc('voting_stats', { p_contest: contest }).overrideTypes<Stats, { merge: false }>(),
+      supabase.rpc('get_results', { p_contest: contest }).overrideTypes<ResultRow[], { merge: false }>(),
     ]).then(([statsRes, resultsRes]) => {
       if (cancelled) return;
       if (statsRes.error) console.error('Статистика не загрузилась:', statsRes.error);
       if (resultsRes.error) console.error('Итоги не загрузились:', resultsRes.error);
-      const rows = (resultsRes.data ?? []) as {
-        place: number;
-        likes: number;
-        score: number;
-        work: { title?: string; team_name?: string };
-      }[];
+      const rows = Array.isArray(resultsRes.data) ? resultsRes.data : [];
+      const stats = statsRes.data && 'works' in statsRes.data ? statsRes.data : null;
       // Место «как если бы считали просто лайки»: одинаковое число лайков — одинаковое место.
-      const top = rows.slice(0, TOP).map((r) => ({
-        title: r.work.title ?? r.work.team_name ?? '—',
-        score: Number(r.score),
-        likes: r.likes,
-        place: r.place,
-        placeByLikes: 1 + rows.filter((x) => x.likes > r.likes).length,
+      const top = rows.slice(0, TOP).map((result) => ({
+        row: result.work,
+        title: toWork(contest, result.work).title,
+        score: Number(result.score),
+        likes: result.likes,
+        place: result.place,
+        placeByLikes: 1 + rows.filter((candidate) => candidate.likes > result.likes).length,
       }));
-      setData({ contest, stats: (statsRes.data as Stats | null) ?? null, top });
+      setData({ contest, stats, top });
     });
     return () => {
       cancelled = true;
@@ -62,8 +75,9 @@ const VotingStats = ({ contest }: { contest: ContestType }) => {
 
   const current = data?.contest === contest ? data : null;
   const stats = current?.stats;
-  const max = Math.max(1, ...(stats?.buckets.map((b) => b.voters) ?? []));
-  const partial = stats?.buckets.filter((b) => b.likes < stats.k).reduce((s, b) => s + b.voters, 0) ?? 0;
+  const max = Math.max(1, ...(stats?.buckets.map((bucket) => bucket.voters) ?? []));
+  const partial = stats?.buckets.filter((bucket) => bucket.likes < stats.k)
+    .reduce((total, bucket) => total + bucket.voters, 0) ?? 0;
 
   return (
     <details className={a.stats}>
@@ -82,19 +96,19 @@ const VotingStats = ({ contest }: { contest: ContestType }) => {
           </p>
 
           <div className={a.bars}>
-            {stats.buckets.map((b) => (
-              <div key={b.likes} className={a.bar}>
+            {stats.buckets.map((bucket) => (
+              <div key={bucket.likes} className={a.bar}>
                 <span className={a.barLabel}>
-                  {b.likes >= stats.k ? `${stats.k}+` : b.likes}{' '}
-                  {plural(b.likes, 'лайк', 'лайка', 'лайков')}
+                  {bucket.likes >= stats.k ? `${stats.k}+` : bucket.likes}{' '}
+                  {plural(bucket.likes, 'лайк', 'лайка', 'лайков')}
                 </span>
                 <span className={a.barTrack}>
                   <span
-                    className={b.likes >= stats.k ? a.barFillFull : a.barFill}
-                    style={{ width: `${(b.voters / max) * 100}%` }}
+                    className={bucket.likes >= stats.k ? a.barFillFull : a.barFill}
+                    style={{ width: `${(bucket.voters / max) * 100}%` }}
                   />
                 </span>
-                <span className={a.barValue}>{b.voters}</span>
+                <span className={a.barValue}>{bucket.voters}</span>
               </div>
             ))}
           </div>
@@ -112,17 +126,40 @@ const VotingStats = ({ contest }: { contest: ContestType }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {current.top.map((t, i) => (
-                    <tr key={i}>
-                      <td>{t.title}</td>
-                      <td>{t.score.toLocaleString('ru-RU')}</td>
-                      <td>{t.likes}</td>
-                      <td>{t.place}</td>
-                      <td className={t.placeByLikes !== t.place ? a.changed : undefined}>
-                        {t.placeByLikes}
-                      </td>
-                    </tr>
-                  ))}
+                  {current.top.map((entry) => {
+                    const kind = kindOf(entry.row.file_url);
+                    return (
+                      <tr key={entry.row.id}>
+                        <td>
+                          {kind === 'image' || kind === 'video' ? (
+                            <button
+                              type="button"
+                              className={a.workLink}
+                              aria-haspopup="dialog"
+                              onClick={() => onOpenWork(entry.row)}
+                            >
+                              {entry.title}
+                            </button>
+                          ) : (
+                            <a
+                              className={a.workLink}
+                              href={entry.row.file_url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {entry.title}
+                            </a>
+                          )}
+                        </td>
+                        <td>{entry.score.toLocaleString('ru-RU')}</td>
+                        <td>{entry.likes}</td>
+                        <td>{entry.place}</td>
+                        <td className={entry.placeByLikes !== entry.place ? a.changed : undefined}>
+                          {entry.placeByLikes}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -359,6 +359,23 @@
   }
 }
 
+.workLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: $brand-text;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+}
+
 .changed {
   color: $brand-text;
   font-weight: 700;

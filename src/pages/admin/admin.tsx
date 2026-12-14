@@ -48,7 +48,7 @@ const Admin = () => {
   const [loaded, setLoaded] = useState<{ contest: ContestType; works: Row[] | null } | null>(null);
   const [votingEnabled, setVotingEnabled] = useState(DEFAULT_ENABLED);
   const [toHide, setToHide] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openWork, setOpenWork] = useState<Row | null>(null);
 
   const works = loaded?.contest === contest ? loaded.works : undefined;
   const setWorks = (update: (prev: Row[]) => Row[]) =>
@@ -97,7 +97,7 @@ const Admin = () => {
     };
   }, [isAdmin, contest]);
 
-  const closeViewer = useCallback(() => setOpenId(null), []);
+  const closeViewer = useCallback(() => setOpenWork(null), []);
 
   /** Обновляет работу; база может молча не тронуть строку (RLS) — это тоже ошибка. */
   const updateWork = async (id: string, patch: Record<string, unknown>, what: string) => {
@@ -160,7 +160,7 @@ const Admin = () => {
     );
   } else {
     const hidden = works?.filter((w) => !w.is_active).length ?? 0;
-    const openRow = works?.find((w) => w.id === openId);
+    const openRow = works?.find((row) => row.id === openWork?.id) ?? openWork;
     content = (
       <>
         <SiteSettingsPanel />
@@ -174,7 +174,7 @@ const Admin = () => {
               value={contest}
               onChange={(c) => {
                 setContest(c);
-                setOpenId(null);
+                setOpenWork(null);
               }}
             />
           </div>
@@ -199,7 +199,7 @@ const Admin = () => {
             </button>
           </div>
 
-          <VotingStats contest={contest} />
+          <VotingStats contest={contest} onOpenWork={setOpenWork} />
 
           {works === undefined ? (
             <Loader label="Загрузка работ…" />
@@ -218,7 +218,7 @@ const Admin = () => {
                     liked={false}
                     canVote={false}
                     onLike={noop}
-                    onOpen={() => setOpenId(row.id)}
+                    onOpen={() => setOpenWork(row)}
                     dimmed={!row.is_active}
                     badge={!row.is_active && <span className={a.hiddenBadge}>Скрыта</span>}
                     aside={null}
