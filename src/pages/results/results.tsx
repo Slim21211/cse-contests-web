@@ -7,68 +7,27 @@ import PageLayout, { PageNotice } from '../../components/pageLayout/PageLayout';
 import ContestTabs from '../../components/contestTabs/ContestTabs';
 import WorkCard from '../voting/WorkCard';
 import MediaViewer from '../voting/MediaViewer';
-import { toWork, type Row } from '../voting/toWork';
+import { toWork } from '../voting/toWork';
 import { festiveYear } from '../../utils/festiveYear';
-import { plural } from '../../utils/plural';
-import { cx } from '../../utils/cx';
 import type { ContestType } from '../../contests';
+import type { Row } from '../voting/toWork';
 import v from '../voting/voting.module.scss';
 import s from './results.module.scss';
 
-/** Строка get_results: место (одинаковое число лайков — одинаковое место), лайки или балл, работа. */
+/** Данные работы из get_results; порядок итогового рейтинга сохраняется. */
 interface ResultRow {
-  place: number;
-  likes: number | null;
-  /** Балл: сумма взвешенных лайков; в архиве 2026 — средняя оценка звёздами (лайков там нет). */
-  score: number | null;
   work: Row;
 }
 
-/** Сколько мест показываем: в детском — топ-7, в остальных — все. */
-const LIMITS: Record<ContestType, number | undefined> = { child: 7, team: undefined, individual: undefined };
-
-/** Последнее призовое место. */
-const PRIZE: Record<ContestType, number> = { child: 7, team: 4, individual: 4 };
+/** Сколько работ показываем в итогах каждого конкурса. */
+const LIMITS: Record<ContestType, number> = { child: 10, team: 7, individual: 4 };
 
 const noop = () => {};
 
-const Place = ({ place, contest }: { place: number; contest: ContestType }) => (
-  <span
-    className={cx(s.place, place === 1 && s.placeFirst, place <= PRIZE[contest] && s.placePrize)}
-  >
-    {place} место
-  </span>
-);
-
-const Score = ({ row }: { row: ResultRow }) => {
-  if (row.score !== null) {
-    const score = Number(row.score);
-    return (
-      <span className={s.stat}>
-        <span className={s.statValue}>
-          {score.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}
-        </span>
-        <span className={s.statLabel}>
-          {/* «4,75 балла», но «5 баллов» */}
-          {Number.isInteger(score) ? plural(score, 'балл', 'балла', 'баллов') : 'балла'}
-          {row.likes !== null && ` · ${row.likes} ${plural(row.likes, 'лайк', 'лайка', 'лайков')}`}
-        </span>
-      </span>
-    );
-  }
-  const likes = row.likes ?? 0;
-  return (
-    <span className={s.stat}>
-      <span className={s.statValue}>{likes}</span>
-      <span className={s.statLabel}>{plural(likes, 'лайк', 'лайка', 'лайков')}</span>
-    </span>
-  );
-};
-
 const Skeletons = () => (
   <div className={v.grid} aria-busy="true">
-    {[0, 1, 2].map((i) => (
-      <div key={i} className={`${v.card} ${v.cardSkeleton}`}>
+    {[0, 1, 2].map((index) => (
+      <div key={index} className={`${v.card} ${v.cardSkeleton}`}>
         <div className={`${v.media} ${v.skeletonBlock}`} />
         <div className={v.caption}>
           <div className={v.captionText}>
@@ -127,14 +86,14 @@ const Results = () => {
     let cancelled = false;
     supabase
       .rpc('get_results', { p_contest: contest, p_season: year })
+      .overrideTypes<ResultRow[], { merge: false }>()
       .then(({ data, error }) => {
         if (cancelled) return;
         if (error) console.error('Итоги не загрузились:', error);
-        const rows = (data ?? []) as ResultRow[];
-        const limit = LIMITS[contest];
+        const rows = Array.isArray(data) ? data : [];
         setLoaded({
           key: `${year}:${contest}`,
-          rows: limit ? rows.filter((r) => r.place <= limit) : rows,
+          rows: rows.slice(0, LIMITS[contest]),
           error: !!error,
         });
       });
@@ -154,18 +113,18 @@ const Results = () => {
 
   const rows = loaded?.key === key ? loaded.rows : null;
   const loadError = loaded?.key === key && loaded.error;
-  const openRow = rows?.find((r) => r.work.id === openId);
+  const openRow = rows?.find((result) => result.work.id === openId);
 
   // «Незаметные» ссылки на итоги других лет.
   const otherYears = [
     ...(archive ? [current] : []),
-    ...seasons.filter((y) => y !== year),
+    ...seasons.filter((candidateYear) => candidateYear !== year),
   ];
   const yearLinks = otherYears.length > 0 && (
     <nav className={s.years} aria-label="Итоги других лет">
-      {otherYears.map((y) => (
-        <Link key={y} to={y === current ? '/results' : `/results/${y}`} className={s.yearLink}>
-          Результаты {y}
+      {otherYears.map((candidateYear) => (
+        <Link key={candidateYear} to={candidateYear === current ? '/results' : `/results/${candidateYear}`} className={s.yearLink}>
+          Результаты {candidateYear}
         </Link>
       ))}
     </nav>
@@ -187,8 +146,8 @@ const Results = () => {
       <>
         <ContestTabs
           value={contest}
-          onChange={(c) => {
-            setContest(c);
+          onChange={(selectedContest) => {
+            setContest(selectedContest);
             setOpenId(null);
           }}
         />
@@ -201,16 +160,14 @@ const Results = () => {
           />
         ) : (
           <div className={v.grid}>
-            {rows.map((r) => (
+            {rows.map((result) => (
               <WorkCard
-                key={r.work.id}
-                work={toWork(contest, r.work)}
+                key={result.work.id}
+                work={toWork(contest, result.work)}
                 liked={false}
                 canVote={false}
                 onLike={noop}
-                onOpen={() => setOpenId(r.work.id)}
-                badge={<Place place={r.place} contest={contest} />}
-                aside={<Score row={r} />}
+                onOpen={() => setOpenId(result.work.id)}
               />
             ))}
           </div>
