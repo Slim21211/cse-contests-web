@@ -9,6 +9,8 @@ import WorkCard from '../voting/WorkCard';
 import MediaViewer from '../voting/MediaViewer';
 import { toWork } from '../voting/toWork';
 import { festiveYear } from '../../utils/festiveYear';
+import { plural } from '../../utils/plural';
+import { cx } from '../../utils/cx';
 import type { ContestType } from '../../contests';
 import type { Row } from '../voting/toWork';
 import v from '../voting/voting.module.scss';
@@ -16,13 +18,51 @@ import s from './results.module.scss';
 
 /** Данные работы из get_results; порядок итогового рейтинга сохраняется. */
 interface ResultRow {
+  place: number;
+  likes: number | null;
+  score: number | null;
   work: Row;
 }
 
 /** Сколько работ показываем в итогах каждого конкурса. */
 const LIMITS: Record<ContestType, number> = { child: 10, team: 7, individual: 4 };
 
+/** Призовые места в сезоне 2026. */
+const PRIZE_2026: Record<ContestType, number> = { child: 7, team: 4, individual: 4 };
+
 const noop = () => {};
+
+const Place = ({ place, contest }: { place: number; contest: ContestType }) => (
+  <span
+    className={cx(s.place, place === 1 && s.placeFirst, place <= PRIZE_2026[contest] && s.placePrize)}
+  >
+    {place} место
+  </span>
+);
+
+const Score = ({ row }: { row: ResultRow }) => {
+  if (row.score !== null) {
+    const score = Number(row.score);
+    return (
+      <span className={s.stat}>
+        <span className={s.statValue}>
+          {score.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}
+        </span>
+        <span className={s.statLabel}>
+          {Number.isInteger(score) ? plural(score, 'балл', 'балла', 'баллов') : 'балла'}
+          {row.likes !== null && ` · ${row.likes} ${plural(row.likes, 'лайк', 'лайка', 'лайков')}`}
+        </span>
+      </span>
+    );
+  }
+  const likes = row.likes ?? 0;
+  return (
+    <span className={s.stat}>
+      <span className={s.statValue}>{likes}</span>
+      <span className={s.statLabel}>{plural(likes, 'лайк', 'лайка', 'лайков')}</span>
+    </span>
+  );
+};
 
 const Skeletons = () => (
   <div className={v.grid} aria-busy="true">
@@ -63,6 +103,7 @@ const Results = () => {
   const current = festiveYear();
   const year = yearParam ? Number(yearParam) : current;
   const archive = year !== current;
+  const showRanking = year === 2026;
 
   const [contest, setContest] = useState<ContestType>('child');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -93,7 +134,9 @@ const Results = () => {
         const rows = Array.isArray(data) ? data : [];
         setLoaded({
           key: `${year}:${contest}`,
-          rows: rows.slice(0, LIMITS[contest]),
+          rows: year === 2026
+            ? rows.filter((result) => contest !== 'child' || result.place <= PRIZE_2026.child)
+            : rows.slice(0, LIMITS[contest]),
           error: !!error,
         });
       });
@@ -168,6 +211,8 @@ const Results = () => {
                 canVote={false}
                 onLike={noop}
                 onOpen={() => setOpenId(result.work.id)}
+                badge={showRanking ? <Place place={result.place} contest={contest} /> : undefined}
+                aside={showRanking ? <Score row={result} /> : undefined}
               />
             ))}
           </div>
